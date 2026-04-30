@@ -1,0 +1,179 @@
+services:
+  mongo-primary:
+    image: mongo:7
+    container_name: mongo-primary
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_primary_data:/data/db
+    networks:
+      - hash_network
+    restart: unless-stopped
+    healthcheck:
+      test: echo 'db.adminCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  mongo-sec1:
+    image: mongo:7
+    container_name: mongo-sec1
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "27018:27017"
+    volumes:
+      - mongo_sec1_data:/data/db
+    networks:
+      - hash_network
+    restart: unless-stopped
+    depends_on:
+      - mongo-primary
+    healthcheck:
+      test: echo 'db.adminCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  mongo-sec2:
+    image: mongo:7
+    container_name: mongo-sec2
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "27019:27017"
+    volumes:
+      - mongo_sec2_data:/data/db
+    networks:
+      - hash_network
+    restart: unless-stopped
+    depends_on:
+      - mongo-primary
+    healthcheck:
+      test: echo 'db.adminCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  mongo-init:
+    image: mongo:7
+    container_name: mongo-init
+    volumes:
+      - ./init-replicaset.sh:/init-replicaset.sh
+    command: ["bash", "/init-replicaset.sh"]
+    networks:
+      - hash_network
+    depends_on:
+      mongo-primary:
+        condition: service_healthy
+      mongo-sec1:
+        condition: service_healthy
+      mongo-sec2:
+        condition: service_healthy
+    restart: "no"
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: hash_rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      - RABBITMQ_DEFAULT_USER=guest
+      - RABBITMQ_DEFAULT_PASS=guest
+    networks:
+      - hash_network
+    restart: unless-stopped
+
+  manager:
+    build:
+      context: ./hashPasswordsManager
+      dockerfile: Dockerfile
+    container_name: hash_manager
+    ports:
+      - "8080:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ASPNETCORE_URLS=http://+:8080
+      - WORKER_COUNT=3
+      - RabbitMQ__HostName=rabbitmq
+      - RabbitMQ__Port=5672
+      - RabbitMQ__UserName=guest
+      - RabbitMQ__Password=guest
+      - ConnectionStrings__MongoDb=mongodb://mongo-primary:27017,mongo-sec1:27017,mongo-sec2:27017/?replicaSet=rs0&readPreference=primary
+    networks:
+      - hash_network
+    depends_on:
+      - rabbitmq
+    restart: unless-stopped
+    
+
+  worker-1:
+    container_name: hashcrack-worker-1
+    build:
+      context: ./hashPasswordsWorker
+      dockerfile: Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ASPNETCORE_URLS=http://+:8080
+      - ManagerUrl=http://hash_manager:8080
+      - RabbitMQ__HostName=rabbitmq
+      - RabbitMQ__Port=5672
+      - RabbitMQ__UserName=guest
+      - RabbitMQ__Password=guest
+    networks:
+      - hash_network
+    depends_on:
+      - manager
+      - rabbitmq
+    restart: unless-stopped
+
+  worker-2:
+    container_name: hashcrack-worker-2
+    build:
+      context: ./hashPasswordsWorker
+      dockerfile: Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ASPNETCORE_URLS=http://+:8080
+      - ManagerUrl=http://hash_manager:8080
+      - RabbitMQ__HostName=rabbitmq
+      - RabbitMQ__Port=5672
+      - RabbitMQ__UserName=guest
+      - RabbitMQ__Password=guest
+    networks:
+      - hash_network
+    depends_on:
+      - manager
+      - rabbitmq
+    restart: unless-stopped
+
+  worker-3:
+    container_name: hashcrack-worker-3
+    build:
+      context: ./hashPasswordsWorker
+      dockerfile: Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ASPNETCORE_URLS=http://+:8080
+      - ManagerUrl=http://hash_manager:8080
+      - RabbitMQ__HostName=rabbitmq
+      - RabbitMQ__Port=5672
+      - RabbitMQ__UserName=guest
+      - RabbitMQ__Password=guest
+    networks:
+      - hash_network
+    depends_on:
+      - manager
+      - rabbitmq
+    restart: unless-stopped
+
+networks:
+  hash_network:
+    driver: bridge
+
+volumes:
+  mongo_primary_data:
+  mongo_sec1_data:
+  mongo_sec2_data:
